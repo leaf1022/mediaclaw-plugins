@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2027-01-01T08:36:32Z",
+  "generated_at": "2027-01-01T08:37:03Z",
   "signed": true,
   "key_id": "catalog-mediaclaw",
   "repository": "https://github.com/leaf1022/mediaclaw-plugins",
@@ -195,9 +195,112 @@
       "deprecated": null,
       "feedback_url": "https://github.com/leaf1022/mediaclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=cloud-115",
       "downloads": 1,
-      "latest": "0.1.0-beta.3",
+      "latest": "0.1.0-beta.4",
       "latest_stable": null,
       "versions": [
+        {
+          "version": "0.1.0-beta.4",
+          "prerelease": true,
+          "released_at": "2027-01-01T08:37:03Z",
+          "yanked": null,
+          "notes": "- 整树列举在同一轮中复用目录祖先链，并通过宿主缓存跨轮复用。目录变更后按路径失效。\n- 增加直属文件列举方法，供后续宿主旁车查找使用。\n- 兼容 `drive-backends ^1.7`。提供 `drive-path-cache ^1.0` 的宿主可跨轮缓存，旧宿主支持同轮去重。\n",
+          "changelog_url": "https://github.com/leaf1022/mediaclaw-plugins/releases/tag/cloud-115-v0.1.0-beta.4",
+          "source_url": "https://github.com/leaf1022/mediaclaw-plugins/tree/cloud-115-v0.1.0-beta.4/plugins/cloud-115",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/leaf1022/mediaclaw-plugins/cloud-115-v0.1.0-beta.4/plugins/cloud-115/README.md",
+            "sha256": "6498576b2d6f8c76af9b22045260ca5ff7a9afb962e583fe4e855ec43d6a5ceb",
+            "size": 1842
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "drive-backends": "^1.7"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": {
+            "lock": {
+              "url": "https://raw.githubusercontent.com/leaf1022/mediaclaw-plugins/cloud-115-v0.1.0-beta.4/plugins/cloud-115/requirements.lock",
+              "sha256": "df88e7575ca29c551d02f35757d6e862492ff9fe96580f1364f4fe1ef58e75be",
+              "size": 20924
+            },
+            "packages": [
+              {
+                "name": "ecdsa",
+                "version": "0.19.2",
+                "native": false
+              },
+              {
+                "name": "lz4",
+                "version": "4.4.5",
+                "native": true
+              },
+              {
+                "name": "p115cipher",
+                "version": "0.0.6",
+                "native": false
+              },
+              {
+                "name": "p115pickcode",
+                "version": "0.0.5.4",
+                "native": false
+              },
+              {
+                "name": "pycryptodome",
+                "version": "4.0.1",
+                "native": true
+              },
+              {
+                "name": "python-asynctools",
+                "version": "0.2.2",
+                "native": false
+              },
+              {
+                "name": "python-decotools",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "python-filewrap",
+                "version": "0.3.1.1",
+                "native": false
+              },
+              {
+                "name": "python-property",
+                "version": "0.0.3",
+                "native": false
+              },
+              {
+                "name": "python-undefined",
+                "version": "0.0.4",
+                "native": false
+              },
+              {
+                "name": "six",
+                "version": "1.17.0",
+                "native": false
+              }
+            ]
+          },
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "cloud-115-0.1.0-beta.4.mcplugin",
+              "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/cloud-115-v0.1.0-beta.4/cloud-115-0.1.0-beta.4.mcplugin",
+              "sha256": "066e5a62c164072d04ee5d7f2edad5bbda2ca57c49f9c938a0fbe67a38855844",
+              "size": 51775
+            }
+          ]
+        },
         {
           "version": "0.1.0-beta.3",
           "prerelease": true,
