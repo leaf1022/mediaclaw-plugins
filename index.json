@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2027-01-01T08:35:33Z",
+  "generated_at": "2027-01-01T08:36:05Z",
   "signed": true,
   "key_id": "catalog-mediaclaw",
   "repository": "https://github.com/leaf1022/mediaclaw-plugins",
@@ -2103,6 +2103,74 @@
               "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/seed-scheduler-v1.1.0/seed-scheduler-1.1.0.mcplugin",
               "sha256": "3149f4c433fd640d8204a0e55556791c87144b595bdba086298ebe6a333697ad",
               "size": 36359
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "segment-shorts",
+      "name": "Apple TV 沉浸主题",
+      "summary": "全站 Apple TV / tvOS 视觉语言，含深黑磨砂材质、中性控件与媒体库顶部预切片段沉浸首屏。",
+      "description": "全站 Apple TV / tvOS 设计语言换肤，并在媒体库顶部嵌入预切片段沉浸式播放器与单行海报轨。",
+      "category": "library",
+      "author": {
+        "name": "Migflyway",
+        "url": "https://github.com/Migflyway"
+      },
+      "homepage": "https://github.com/leaf1022/mediaclaw-plugins/tree/main/plugins/segment-shorts",
+      "repository": "https://github.com/leaf1022/mediaclaw-plugins/tree/main/plugins/segment-shorts",
+      "license": "MIT",
+      "origin": "official",
+      "icon": {
+        "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/catalog/segment-shorts-icon-2780da95567b8e96.svg",
+        "sha256": "2780da95567b8e96bf9d5c708378a2048b8fb8a4798ccb3e1f5fda1c42888383",
+        "size": 679
+      },
+      "screenshots": [],
+      "deprecated": null,
+      "feedback_url": "https://github.com/leaf1022/mediaclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=segment-shorts",
+      "downloads": 0,
+      "latest": "0.2.3",
+      "latest_stable": "0.2.3",
+      "versions": [
+        {
+          "version": "0.2.3",
+          "prerelease": false,
+          "released_at": "2027-01-01T08:36:05Z",
+          "yanked": null,
+          "notes": "- **首屏与 Hero 选片改新片优先，不再被老片长期占屏**：\n  - 针对宿主 `GET /api/v1/reels?modes=clip` 按 TMDB 评分加权随机抽样（不看入库时间与上映年份）的口径，首屏并行拉取跨库近期入库清单（`GET /api/v1/libraries/kinds/{movie,tv}/items?sort=added_at`）并扫描最多 3 页已就绪片段窗口（最多 60 部）；\n  - 按四档新鲜度重排（近两年新片且近 30 天新入库 → 近两年新片 → 近期更新的老番/老片 → 纯老片），纯老片不再默认占用 Hero 首位；点击「换一批」仅在新片档内按新 seed 轮换，老片仍排后。\n- **新增限流分批「更新片段」入口（按需补切 / 过期核验）**：\n  - 在海报轨顶栏新增「更新片段」按钮，优先挑出近期新入库尚未切出的影片，以及入库/更新日期晚于上次观测时间的已切影片，通过宿主 `GET /api/v1/reels/preview/{id}?modes=clip` 逐条触发服务端 `(file_id, start_ms, src_size, src_mtime_ns)` 校验与 `TIER_NOW` 按需补切/重切（宿主自动跳过 `.strm` 网盘文件，不触发全量 9,000+ 部重切）；\n  - 严格限流：默认单批最多 `12` 部（硬上限 `20` 部）、并发上限 `2`、请求间隔 `250ms`、批次冷却 `60s`、单条目冷却 `30 分钟`；新就绪的片段会立即并入海报轨并重排。\n",
+          "changelog_url": "https://github.com/leaf1022/mediaclaw-plugins/releases/tag/segment-shorts-v0.2.3",
+          "source_url": "https://github.com/leaf1022/mediaclaw-plugins/tree/segment-shorts-v0.2.3/plugins/segment-shorts",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/leaf1022/mediaclaw-plugins/segment-shorts-v0.2.3/plugins/segment-shorts/README.md",
+            "sha256": "b1d8f185c4a474349f51bb9c919e93d968fbf8ecbfb37aeb707ae02677e02a52",
+            "size": 2515
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "ui.theme": "^1.3"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [],
+            "paths": [],
+            "network": false,
+            "callbacks": [],
+            "events": []
+          },
+          "web": false,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "segment-shorts-0.2.3.mcplugin",
+              "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/segment-shorts-v0.2.3/segment-shorts-0.2.3.mcplugin",
+              "sha256": "78a6fee9e3444dc76dcf9cf285a57dd73d4f716cc7a960d77b867732cb14bd53",
+              "size": 63214
             }
           ]
         }
