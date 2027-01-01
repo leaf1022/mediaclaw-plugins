@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2027-01-01T08:39:02Z",
+  "generated_at": "2027-01-01T08:39:35Z",
   "signed": true,
   "key_id": "catalog-mediaclaw",
   "repository": "https://github.com/leaf1022/mediaclaw-plugins",
@@ -2677,7 +2677,7 @@
       "id": "trakt-sync",
       "name": "Trakt 自动追踪",
       "summary": "将播放与收藏同步到各成员的 Trakt，可自动导入 Trakt 已看并查看双向活动",
-      "description": "将 MediaClaw 播放活动自动同步到各成员绑定的 Trakt 账号",
+      "description": "同步 MediaClaw 播放活动，并可从 Trakt 自动导入各成员的已看记录",
       "category": "tools",
       "author": {
         "name": "o1xhack",
@@ -2692,9 +2692,74 @@
       "deprecated": null,
       "feedback_url": "https://github.com/o1xhack/mediaclaw-trakt/issues/new",
       "downloads": 1,
-      "latest": "0.4.0",
-      "latest_stable": "0.4.0",
+      "latest": "0.6.1",
+      "latest_stable": "0.6.1",
       "versions": [
+        {
+          "version": "0.6.1",
+          "prerelease": false,
+          "released_at": "2027-01-01T08:39:35Z",
+          "yanked": null,
+          "notes": "- Record finished rewatches again. MediaClaw sends a completion only when a title turns from unwatched to watched, so 0.6.0 never added a rewatch to Trakt, including the first MediaClaw viewing of a title that automatic import had already marked watched. The plugin now confirms a rewatch in MediaClaw's own viewing catalog, under the member's completion rule, and adds it once. Unfinished rewatches still add nothing.\n- Check the catalog later when it is unavailable or a rewatch ends without a stop event.\n- Document every sync rule, its deduplication key and its tests in `docs/sync-rules.zh-CN.md`.\n",
+          "changelog_url": "https://github.com/leaf1022/mediaclaw-plugins/releases/tag/trakt-sync-v0.6.1",
+          "source_url": "https://github.com/leaf1022/mediaclaw-plugins/tree/trakt-sync-v0.6.1/plugins/trakt-sync",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/leaf1022/mediaclaw-plugins/trakt-sync-v0.6.1/plugins/trakt-sync/README.md",
+            "sha256": "1c503793a35fc4879eb741d2c316b724dd6c14756d845cd0f42db88a413d126c",
+            "size": 6995
+          },
+          "runtime": "process",
+          "sdk": "^1.0",
+          "requires": {
+            "playback.started": "^2.0",
+            "playback.progress": "^1.0",
+            "playback.stopped": "^1.1",
+            "playback.completed": "^1.1",
+            "plugin-data": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-health": "^1.0",
+            "kernel/durable-events": "^1.0",
+            "playback.marked_played": "^1.0",
+            "playback.marked_unplayed": "^1.0",
+            "library.item.favorited": "^2.0",
+            "library.files.added": "^2.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "library.list",
+              "library.items.get",
+              "playback.sync.catalog",
+              "playback.sync.import",
+              "members.show"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": [
+              "playback.started",
+              "playback.progress",
+              "playback.stopped",
+              "playback.completed",
+              "playback.marked_played",
+              "playback.marked_unplayed",
+              "library.item.favorited"
+            ]
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "trakt-sync-0.6.1.mcplugin",
+              "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/trakt-sync-v0.6.1/trakt-sync-0.6.1.mcplugin",
+              "sha256": "c8667e94dbad556d0bbfff711fff0e5b68d5cdb7e8da526df8e50c1ae7c21817",
+              "size": 153793
+            }
+          ]
+        },
         {
           "version": "0.4.0",
           "prerelease": false,
