@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2027-01-01T08:37:34Z",
+  "generated_at": "2027-01-01T08:38:05Z",
   "signed": true,
   "key_id": "catalog-mediaclaw",
   "repository": "https://github.com/leaf1022/mediaclaw-plugins",
@@ -1539,7 +1539,7 @@
       "id": "p115-import",
       "name": "115 分享转存入库",
       "summary": "115 分享 / ed2k 转存入库：复用原生识别分库与批次季集，转存后范围扫描核验，带看板。",
-      "description": "适配 MediaClaw v0.44：链接持久受理、复用原生识别/分库/命名/季集仲裁，转存后仅扫描本次作品网盘目录并逐文件核验。命名与显示语言分离；网页批量异名改名、按目标目录分组批量移动，分块后按文件编号核验并保存逐文件检查点；短查询自适应节流。保持同集体积最大规则，旧文件先保留，预览具体路径并独立确认后才清理。支持取消、检查点续跑、候选确认与空暂存清理；侧栏提供115入库工作台。",
+      "description": "可选三档速度，自动退避，批次并行识别、串行写入。优先使用 OpenAPI 统计、分页盘点和整理；分享接收等必要操作用网页接口。支持定时清理非空暂存子目录，默认关闭，须管理员单独确认。首次使用请在 115 自建独立暂存文件夹并在页面验证路径。115 分享、电驴、磁力先整批存入已验证的暂存目录，到齐后按真实文件识别整理、复用原生识别/分库/命名/季集仲裁，匹配的外挂字幕跟随视频改名归位。转存后仅扫描本次作品网盘目录并逐文件核验。支持管理员工作台与成员共享入库：成员仅可预演、提交、确认作品和查看共享进度，原链接加密保存；账号登录、全局设置、取消、维护及删除旧文件仍仅管理员可用。旧文件默认保留待确认，可在设置中开启洗版后自动清理；一个分享包含多部作品时自动按作品拆分整理。",
       "category": "library",
       "author": {
         "name": "zzj6666",
@@ -1558,9 +1558,74 @@
       "deprecated": null,
       "feedback_url": "https://github.com/leaf1022/mediaclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=p115-import",
       "downloads": 1,
-      "latest": "0.4.14",
-      "latest_stable": "0.4.14",
+      "latest": "0.8.4",
+      "latest_stable": "0.8.4",
       "versions": [
+        {
+          "version": "0.8.4",
+          "prerelease": false,
+          "released_at": "2027-01-01T08:38:05Z",
+          "yanked": null,
+          "notes": "自 0.6.2 以来的主要更新：\n\n统一暂存与整理\n\n- 新任务先把整批文件收入 115 网盘上已验证的独立暂存目录，到齐后再以实际目录快照驱动原有的作品识别、分库与季集仲裁入库；不再依赖分享页的即时目录结构。首次使用需在 115 自建独立的暂存文件夹，并在「115 转存」页面验证并保存路径。\n- 优先使用 115 开放平台（OpenAPI）做暂存统计、分页盘点与批量整理；分享接收、批量异名改名等开放平台没有的接口仍走网页接口，必要时自动回落。统计只用于控制轮询节奏，文件、目录及归属再单独确认。\n- 提供保守 / 均衡 / 快速三档访问速度，并按账号统一节奏、失败自动退避；批次识别并行、写入串行，遵循单账号限速，中断按检查点续跑。\n\n外挂字幕\n\n- 外挂字幕先在整包范围内确定唯一归属，再按作品过滤，跟随视频改名归位；无把握时不搬运，避免错配。\n\n暂存清理\n\n- 新增可选的定时清理非空暂存子目录（默认关闭，须管理员在设置中单独确认并填写已核对的暂存根编号），按计划把匹配的批次目录或全部直接子目录移入回收站，不立即物理删除。\n- 转存后仍只扫描本次作品的网盘目录并逐文件核验，不触发整库扫描；旧文件默认保留待确认。\n\n其它\n\n- 清单新增 `scheduled-tasks` 契约用于夜间清理任务；权限、只读模型路径与独立进程运行方式沿用原版。\n- 回归测试补充统一暂存、字幕归属、三档限速与定时清理等路径，测试全部使用内存假网盘与假宿主，不访问真实网盘、不删除真实文件。\n",
+          "changelog_url": "https://github.com/leaf1022/mediaclaw-plugins/releases/tag/p115-import-v0.8.4",
+          "source_url": "https://github.com/leaf1022/mediaclaw-plugins/tree/p115-import-v0.8.4/plugins/p115-import",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/leaf1022/mediaclaw-plugins/p115-import-v0.8.4/plugins/p115-import/README.md",
+            "sha256": "153a20701a8fcc3436f65193437c3065e6c8a074ede96ba4a7222722f4945ee3",
+            "size": 6987
+          },
+          "runtime": "process",
+          "sdk": "^1.1",
+          "requires": {
+            "scheduled-tasks": "^1.1",
+            "host-ops": "^1.0",
+            "plugin-data": "^1.0",
+            "plugin-files": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-jobs": "^1.0",
+            "plugin-events": "^1.0",
+            "job-handlers": "^1.1"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "dl.resolve-target",
+              "discover.get-title-details",
+              "search.titles",
+              "library.list",
+              "library.items.get",
+              "library.scan.start",
+              "library.items.delete-file",
+              "jobs.show",
+              "jobs.list",
+              "jobs.retry",
+              "jobs.cancel",
+              "scrape.show"
+            ],
+            "paths": [
+              {
+                "path": "/app/models/torrent-ner",
+                "mode": "read"
+              }
+            ],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "p115-import-0.8.4.mcplugin",
+              "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/p115-import-v0.8.4/p115-import-0.8.4.mcplugin",
+              "sha256": "40aff1b9c4b6101cc819053c0e8346002e3817d5b11f5ea210f3e7c095607be4",
+              "size": 244278
+            }
+          ]
+        },
         {
           "version": "0.4.14",
           "prerelease": false,
