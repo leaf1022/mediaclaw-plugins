@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "generated_at": "2027-01-01T08:34:37Z",
+  "generated_at": "2027-01-01T08:35:00Z",
   "signed": true,
   "key_id": "catalog-mediaclaw",
   "repository": "https://github.com/leaf1022/mediaclaw-plugins",
@@ -2414,9 +2414,55 @@
       "deprecated": null,
       "feedback_url": "https://github.com/leaf1022/mediaclaw-plugins/issues/new?template=plugin-feedback.yml&plugin=watch-friends",
       "downloads": 1,
-      "latest": "0.2.1",
-      "latest_stable": "0.2.1",
+      "latest": "0.2.2",
+      "latest_stable": "0.2.2",
       "versions": [
+        {
+          "version": "0.2.2",
+          "prerelease": false,
+          "released_at": "2027-01-01T08:35:00Z",
+          "yanked": null,
+          "notes": "- 手机端导航改为清晰的横向滚动入口，保留完整菜单名称和 44px 点击范围。\n- 改善观看足迹的标题/日期/来源可读性、长文本换行与数字对齐；统一空状态表面、弹窗关闭和底部安全区域。\n- 保留原观影记录、配置、好友、片单及互联授权，无需卸载或迁移。\n",
+          "changelog_url": "https://github.com/leaf1022/mediaclaw-plugins/releases/tag/watch-friends-v0.2.2",
+          "source_url": "https://github.com/leaf1022/mediaclaw-plugins/tree/watch-friends-v0.2.2/plugins/watch-friends",
+          "readme": {
+            "url": "https://raw.githubusercontent.com/leaf1022/mediaclaw-plugins/watch-friends-v0.2.2/plugins/watch-friends/README.md",
+            "sha256": "8426c184b108b9754f3bf88791bcc323919d51512980d7137705b8bbd925fc73",
+            "size": 44435
+          },
+          "runtime": "inline",
+          "sdk": "^1.0",
+          "requires": {
+            "host-ops": "^1.0",
+            "plugin-routes": "^1.0",
+            "plugin-files": "^1.0"
+          },
+          "platforms": [
+            "any"
+          ],
+          "permissions": {
+            "operations": [
+              "members.list",
+              "playback.history",
+              "search.library"
+            ],
+            "paths": [],
+            "network": true,
+            "callbacks": [],
+            "events": []
+          },
+          "web": true,
+          "dependencies": null,
+          "artifacts": [
+            {
+              "platform": "any",
+              "filename": "watch-friends-0.2.2.mcplugin",
+              "url": "https://github.com/leaf1022/mediaclaw-plugins/releases/download/watch-friends-v0.2.2/watch-friends-0.2.2.mcplugin",
+              "sha256": "bda2c4a4654470449c47c029c8398a5c9ac0a03e50ac72e8d458b2f5c32ac4e0",
+              "size": 948789
+            }
+          ]
+        },
         {
           "version": "0.2.1",
           "prerelease": false,
