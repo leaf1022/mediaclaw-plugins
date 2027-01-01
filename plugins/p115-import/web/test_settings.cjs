@@ -10,8 +10,10 @@ class Element {
 }
 const elements = new Map();
 const $ = id => { if(!elements.has(id)) elements.set(id,new Element()); return elements.get(id); };
-const doc = {documentElement:{lang:'zh-Hans'},getElementById:$,createElement:()=>new Element()};
-const initial={app_id:'123',login_app:'鸿蒙端',offline_enabled:true,offline_retry:false,wecom_entry:true,dry_run:false};
+const doc = {documentElement:{lang:'zh-Hans'},getElementById(id){
+  assert(!id.startsWith('setting-wecom'),'已移除的企业微信控件不再被脚本读取');return $(id);
+},createElement:()=>new Element()};
+const initial={app_id:'123',login_app:'鸿蒙端',offline_enabled:true,offline_retry:false,dry_run:false};
 const schema={properties:{login_app:{enum:['鸿蒙端','Apple TV 端']}}};
 const calls=[], timers=[], events=[], confirms=[];
 let allowed=true, state='pending', values={...initial};
@@ -44,6 +46,7 @@ async function main(){
  assert.equal($('settings-save').disabled,true);
  assert.equal($('settings-reset').hidden,true);
  assert.equal($('setting-app_id').value,'123');
+ assert.equal($('setting-api_speed').value,'balanced');
  await $('settings-form').onsubmit({preventDefault(){}});
  assert(!calls.some(c=>c.method==='PUT'),'没有修改不保存');
  $('setting-offline_retry').checked=true; $('settings-form').events.change();
@@ -60,6 +63,10 @@ async function main(){
  assert.deepEqual(put.body,{values:{offline_retry:true}},'只更新修改字段，不需要旧的企微地址和接收人');
  assert(confirms[0].includes('立即生效'));
  assert.equal($('settings-save').disabled,true);
+ $('setting-api_speed').value='fast';$('settings-form').events.change();
+ await $('settings-form').onsubmit({preventDefault(){}});
+ assert.deepEqual(calls.filter(c=>c.method==='PUT').at(-1).body,{values:{api_speed:'fast'}});
+ assert.equal($('setting-api_speed').value,'fast');
  await $('login-web-start').onclick();
  assert.equal($('login-web-qr').hidden,false);
  assert.equal(calls.find(c=>c.url.endsWith('/auth/web/start')).body.app,'鸿蒙端');
@@ -81,7 +88,7 @@ async function main(){
  assert.equal($('login-open-start').disabled,false);
  await timers.shift()();assert.equal(calls.length,beforeClose,'关闭二维码后不再查询旧扫码会话');
  const html=fs.readFileSync(__dirname+'/index.html','utf8');
- assert(!html.includes('setting-wecom_user') && !html.includes('setting-wecom_push_url'));
+ assert(!/wecom|企业微信|企微/i.test(html),'页面不再保留企业微信设置、状态或说明');
  assert(html.includes('已绑定的系统通知渠道'));
  console.log('设置、扫码与统一通知入口测试通过');
 }

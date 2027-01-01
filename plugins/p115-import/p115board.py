@@ -18,12 +18,13 @@ PROBLEM = ("failed", "blocked", "cancelled")
 
 #: 阶段标识 → 展示文字；认不出的原样返回
 PHASES = {
-    "recognize": "读取分享、识别与库存检查",
-    "dispatch": "已交接，排队转存",
+    "recognize": "识别与库存检查",
+    "dispatch": "已交接，排队整理",
     "queued": "排队中",
     "prepare": "准备暂存目录",
-    "submit": "提交网盘转存",
+    "submit": "提交网盘暂存",
     "cloud": "等待网盘放行文件",
+    "stage_wait": "等待整批到齐",
     "organize": "按命名模板归位",
     "verify": "库存核验",
     "index": "媒体库登记",
@@ -103,6 +104,8 @@ def row_of(job):
         "media_item_id": result.get("media_item_id"),
         "library_id": result.get("library_id"),
         "inventory_verified": bool(result.get("inventory_verified")),
+        "subtitle_count": int(result.get('subtitle_count') or 0),
+        "subtitle_pending_count": len(result.get('subtitle_pending') or []) + len(result.get('subtitle_unmatched') or []),
         "pending_delete_count":len(result.get("pending_delete") or []),
         "scan_scope":result.get("scan_scope") or [],
         "transfer_job_id": str(result.get("transfer_job_id") or ""),
@@ -161,6 +164,30 @@ def _attention(rows, active_refs):
         out.append(head)
     out.sort(key=_stamp, reverse=True)
     return out
+
+
+def member_plan_view(plan):
+    """成员预演只带识别结论与展示字段，不带网盘编号、转存参数或旧文件清单。"""
+    value = plan or {}
+    return {
+        key: value.get(key)
+        for key in ("status", "message", "title", "year", "kind", "library_name")
+        if value.get(key) is not None
+    } | {
+        "candidates": _candidates({"details": {"candidates": value.get("candidates") or []}}),
+        "items": [
+            {key: row.get(key) for key in ("file_name", "size", "season", "episode")}
+            for row in value.get("items") or [] if row.get("action") == "replace"
+        ],
+        "skipped": [
+            {key: row.get(key) for key in ("size", "reason")}
+            for row in value.get("skipped") or []
+        ],
+        "plans": [
+            {key: row.get(key) for key in ("title", "year", "kind", "file_count", "total_bytes")}
+            for row in value.get("plans") or []
+        ],
+    }
 
 
 def build_feed(jobs, *, recent_limit=20, attention_limit=20):

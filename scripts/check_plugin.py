@@ -8,7 +8,14 @@ import json
 import sys
 from pathlib import Path
 
-from pluginlib import PluginError, dependency_lock, load_store, permissions_of, plugin_table
+from pluginlib import (
+    PluginError,
+    dependency_lock,
+    load_store,
+    load_toml,
+    permissions_of,
+    plugin_table,
+)
 
 FORBIDDEN = ("movieclaw", "MovieClaw")
 
@@ -30,14 +37,19 @@ def check(directory: Path) -> None:
 
     entry = str(table.get("entry") or "").strip()
     if not entry:
-        raise PluginError("[plugin].entry 必填")
-    entry_path = directory.joinpath(*entry.split("."))
-    if not (
-        entry_path.is_file()
-        or entry_path.with_suffix(".py").is_file()
-        or (entry_path / "__init__.py").is_file()
-    ):
-        raise PluginError(f"找不到入口模块：{entry}")
+        manifest = load_toml(directory)
+        if not isinstance(manifest.get("theme"), dict):
+            raise PluginError("[plugin].entry 必填")
+        if not (directory / "theme" / "theme.css").is_file():
+            raise PluginError("纯主题插件缺少 theme/theme.css")
+    else:
+        entry_path = directory.joinpath(*entry.split("."))
+        if not (
+            entry_path.is_file()
+            or entry_path.with_suffix(".py").is_file()
+            or (entry_path / "__init__.py").is_file()
+        ):
+            raise PluginError(f"找不到入口模块：{entry}")
 
     for path in _source_files(directory):
         try:

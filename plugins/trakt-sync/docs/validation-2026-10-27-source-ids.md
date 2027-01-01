@@ -1,6 +1,6 @@
 # beta.3 共同观看来源验证（2026-10-27）
 
-本轮在 dev／PR #1 开发候选，不改正式 main／市场 0.2.3，不部署、合并或发布，不写真实 Trakt。用户授权先完成可证明的插件修复，确认缺口后才提上游 PR；上游提案为 [MediaClaw #1063](https://github.com/leaf1022/mediaclaw/pull/1063)，提交 `fb8b05cd32ad2011affc329601af8a8f7956273b`。前一份 beta.2 验证报告保留为历史证据。
+本轮在 dev／PR #1 开发候选，不改正式 main／市场 0.2.3，不部署、合并或发布，不写真实 Trakt。用户授权先完成可证明的插件修复，确认缺口后才提上游 PR；上游提案为 [MediaClaw #1063](https://github.com/mediaclaw/MediaClaw/pull/1063)，提交 `fb8b05cd32ad2011affc329601af8a8f7956273b`。前一份 beta.2 验证报告保留为历史证据。
 
 ## 已复现的缺口
 

@@ -1,6 +1,7 @@
 """只读识别回归：真实本体名称模型 + 模拟宿主接口；不登录、不转存、不删文件。"""
 
 import asyncio
+import io
 import logging
 import os
 import unittest
@@ -125,7 +126,10 @@ class PureTests(unittest.TestCase):
     def test_parse_cache_copies_not_changed_by_caller(self):
         e1 = r.collect_evidence("鼠惑 (2026)", ["Mousetrap.2026.S01E01.mkv"], body())
         e2 = r.collect_evidence("鼠惑 (2026)", ["Mousetrap.2026.S01E02.mkv"], body())
-        self.assertEqual(e1["share"][0].title, e2["share"][0].title)
+        self.assertEqual(e1["share"], [])
+        self.assertEqual(e2["share"], [])
+        self.assertEqual(e1["groups"][0][1][-1][0].title, "Mousetrap")
+        self.assertEqual(e2["groups"][0][1][-1][0].title, "Mousetrap")
 
 
 class ResolveTests(unittest.IsolatedAsyncioTestCase):
@@ -141,20 +145,64 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "ready")
 
     async def test_original_failed_case_automatic(self):
+        # 页面标题不参与；真实作品目录里的编号标签可以核对当前作品。
         ops = FakeOps({("鼠惑",2026,"tv"): hit(), ("Mousetrap",2026,"tv"):hit()},
                       {"tmdb:tv:290193": {"title":"鼠惑","release_year":2026}})
         result = await self.resolve("S- 鼠惑 (2026) {tmdbid-290193}",
                                     ["S- 鼠惑 (2026) {tmdbid-290193}/Season 1/Mousetrap.2026.S01E01.mkv"], ops=ops)
         self.assertEqual(result["status"], "ready")
-        self.assertTrue(any(row["origin"] == "编号资料核验" for row in result["recognition"]))
+        self.assertEqual(result["tmdb_id"],290193)
+        self.assertFalse(any(row["origin"] == "分享标题" for row in result["recognition"]))
 
-    async def test_wrong_share_title_cannot_override_filename(self):
-        ops = FakeOps({("其他片",2026,"tv"):hit(111,"其他片"), ("Mousetrap",2026,"tv"):hit()})
-        result = await self.resolve("其他片 (2026)",["Mousetrap.2026.S01E01.mkv"],ops=ops)
-        self.assertEqual(result["status"],"ambiguous")
-        self.assertIn("不同作品",result["message"])
+    async def test_share_title_is_completely_ignored_for_recognition(self):
+        evidence = r.collect_evidence("错误片名 (2024)", ["正确片名 (2020)/Season 1/01.mkv"], body())
+        self.assertEqual(evidence["share"], [])
+        self.assertEqual(evidence["pins"], [])
+        self.assertFalse(any(c.origin=="分享标题" for _,sources in evidence["groups"] for variants in sources for c in variants))
+        self.assertTrue(r.collect_evidence("只有合集",["Season 1/01.mkv"],body())["groups"])
 
-    async def test_directory_resolves_numeric_episodes(self):
+    async def test_share_title_does_not_override_real_filename(self):
+        # 即使页面写的是另一部作品，真实内容文件也不能被它覆盖。
+        ops = FakeOps({("Mousetrap",2026,"tv"):hit()})
+        result = await self.resolve("错误合集标题 (2024)",["Mousetrap.2026.S01E01.mkv"],ops=ops)
+        self.assertEqual(result["status"],"ready")
+
+    async def test_share_and_directory_identity_beats_filename_alias(self):
+        # 《信号》的真实作品目录已经确定；文件名 Signal 只用于季集和命名。
+        # 分享标题与目录都换成另一部作品，也不能改变归属。
+        ops=FakeOps({("信号",2016,"tv"):hit(64840,"信号",2016,"tv"),
+                     ("Signal",2016,"tv"):hit(241473,"天外来讯",2024,"tv")})
+        result=await self.resolve("错误片名 (2024)",["信号 (2016)/Season 1/Signal.2016.S01E01.mkv"],ops=ops)
+        self.assertEqual(result["status"],"ready")
+        self.assertEqual(result["tmdb_id"],64840)
+        self.assertFalse(any(payload.get("title") in ("Signal", "错误片名")
+                             for name, payload in ops.calls if name == "dl.resolve-target"))
+
+    async def test_directory_tmdb_label_never_forces_other_work(self):
+        ops=FakeOps({("甲片",2020,"movie"):hit(101,"甲片",2020,"movie"),
+                     ("乙片",2021,"movie"):hit(202,"乙片",2021,"movie")})
+        result=await self.resolve("甲片等2个文件",["甲片 [tmdb=101]/甲片.2020.mkv","乙片/乙片.2021.mkv"],ops=ops)
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual([w["tmdb_id"] for w in result["works"]],[101,202])
+
+    async def test_directory_identity_does_not_use_file_alias_search(self):
+        ops=FakeOps({("正确作品",2020,"tv"):hit(20,"正确作品",2020,"tv"),
+                     ("Other Work",2020,"tv"):hit(99,"另一部剧",2020,"tv")})
+        result=await self.resolve("错误分享",["正确作品 (2020)/Season 1/Other.Work.S01E01.mkv"],ops=ops)
+        self.assertEqual((result["status"],result["tmdb_id"]),("ready",20))
+        self.assertFalse(any(payload.get("title")=="Other Work" for _,payload in ops.calls))
+
+    async def test_share_title_never_used_for_season_arbitration(self):
+        from unittest.mock import patch
+        target=BuildPlanTests.target(self)
+        target["known_seasons"]=[1,2]
+        with patch.object(plugin.naming,"batch_units",return_value={"Mousetrap.S02E01.mkv":(2,1)}) as units, \
+             patch.object(plugin,"_recognize_input",new=AsyncMock(return_value=({"kind":"tv"},hit()))), \
+             patch.object(plugin,"_target",new=AsyncMock(return_value=target)):
+            videos=[plugin.api.ShareFile("v","Mousetrap.S02E01.mkv",False,1000,rel_path="Mousetrap.S02E01.mkv")]
+            await plugin.plan_tree(SimpleNamespace(),FakeOps(),plugin.PlanBody(link="fake"),{"title":"错误标题 S01","memo":{}},videos,"","")
+        self.assertEqual(units.call_args.kwargs["entry_name"],"")
+
         ops = FakeOps({("鼠惑",2026,"tv"):hit()})
         result = await self.resolve("影剧资源",["鼠惑 (2026)/Season 1/01.mkv","鼠惑 (2026)/Season 1/02.mkv"],ops=ops)
         self.assertEqual(result["status"],"ready")
@@ -172,6 +220,42 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         result=await self.resolve("分享",["重名.2020.1080p.mkv"],ops=FakeOps({("重名",2020,"movie"):ambiguous(*rows)}))
         self.assertEqual(result["status"],"ambiguous")
         self.assertEqual(len(result["candidates"]),2)
+
+    async def test_confirmed_id_disambiguates_same_title_filename(self):
+        rows=[{"kind":"movie","tmdb_id":1,"title":"奥德赛","year":2026},
+              {"kind":"movie","tmdb_id":2,"title":"奥德赛","year":2026}]
+        ops=FakeOps({("奥德赛",2026,"movie"):ambiguous(*rows),
+                     ("The Odyssey",2026,"movie"):ambiguous(*rows)},
+                    {"tmdb:movie:1":{"title":"奥德赛","release_year":2026}})
+        result=await self.resolve("分享",["The.Odyssey.2026.1080p.mkv"],
+                                  body(tmdb_id=1,kind="movie"),ops=ops)
+        self.assertEqual((result["status"],result["tmdb_id"]),("ready",1))
+        self.assertTrue(any(p.get("title")=="The Odyssey" and p.get("selected_tmdb_id")==1
+                            for _,p in ops.calls))
+
+    async def test_confirmation_does_not_override_other_identified_movie(self):
+        rows=[{"kind":"movie","tmdb_id":1,"title":"奥德赛","year":2026},
+              {"kind":"movie","tmdb_id":2,"title":"奥德赛","year":2026}]
+        ops=FakeOps({("奥德赛",2026,"movie"):ambiguous(*rows),
+                     ("The Odyssey",2026,"movie"):ambiguous(*rows),
+                     ("Inception",2010,"movie"):hit(3,"盗梦空间",2010,"movie")},
+                    {"tmdb:movie:1":{"title":"奥德赛","release_year":2026}})
+        result=await self.resolve("分享",["The.Odyssey.2026.mkv","Inception.2010.mkv"],
+                                  body(tmdb_id=1,kind="movie"),ops=ops)
+        self.assertEqual(result["status"],"ambiguous")
+        self.assertIn("不同作品",result["message"])
+
+    async def test_confirmation_not_applied_when_candidate_missing(self):
+        rows=[{"kind":"movie","tmdb_id":2,"title":"别的片","year":2026},
+              {"kind":"movie","tmdb_id":3,"title":"别的片","year":2026}]
+        ops=FakeOps({("奥德赛",2026,"movie"):hit(1,"奥德赛",2026,"movie"),
+                     ("Other Film",2026,"movie"):ambiguous(*rows)},
+                    {"tmdb:movie:1":{"title":"奥德赛","release_year":2026}})
+        result=await self.resolve("分享",["Other.Film.2026.mkv"],
+                                  body(tmdb_id=1,kind="movie"),ops=ops)
+        self.assertNotEqual(result["status"],"ready")
+        self.assertFalse(any(p.get("title")=="Other Film" and p.get("selected_tmdb_id")
+                             for _,p in ops.calls))
 
     async def test_no_year_unique_candidate_reverified_by_host(self):
         rows=[{"kind":"tv","tmdb_id":290193,"title":"鼠惑","year":2026}]
@@ -196,17 +280,38 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         result=await self.resolve("分享",["同名/Season 1/01.mkv"],ops=ops)
         self.assertEqual(result["status"],"ambiguous")
 
-    async def test_multi_movie_share_stopped(self):
+    async def test_multi_movie_share_splits_by_work(self):
         ops=FakeOps({("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
                      ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie")})
         result=await self.resolve("合集",["The.Matrix.1999.1080p.mkv","Inception.2010.1080p.mkv"],ops=ops)
-        self.assertEqual(result["status"],"ambiguous")
-        self.assertEqual(len(result["candidates"]),2)
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual(len(result["works"]),2)
+        self.assertEqual([work["tmdb_id"] for work in result["works"]],[603,27205])
+        self.assertEqual(result["works"][0]["paths"],["The.Matrix.1999.1080p.mkv"])
+        self.assertEqual(result["works"][1]["paths"],["Inception.2010.1080p.mkv"])
 
     async def test_unrecognized_second_movie_cannot_be_forced_to_first(self):
         ops=FakeOps({("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie")})
         result=await self.resolve("合集",["The.Matrix.1999.1080p.mkv","Unrecognized.2020.1080p.mkv"],ops=ops)
         self.assertNotEqual(result["status"],"ready")
+
+    async def test_unrecognized_separate_directory_does_not_block_known_works(self):
+        ops=FakeOps({("甲剧",2020,"tv"):hit(1,"甲剧",2020,"tv"),
+                     ("乙剧",2021,"tv"):hit(2,"乙剧",2021,"tv")})
+        paths=["甲剧 (2020)/Season 1/Other.Show.S01E01.mkv",
+               "乙剧 (2021)/Season 1/E01.mkv",
+               "名侦探柯南 (1996)/Season 1/001.mkv",
+               "生命树 (2026)/Season 1/EP01.mkv"]
+        result=await self.resolve("误导标题",paths,ops=ops)
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual([work["tmdb_id"] for work in result["works"]],[1,2])
+        self.assertEqual([row["directory"] for row in result["pending_works"]],["名侦探柯南 (1996)","生命树 (2026)"])
+
+    async def test_unrecognized_root_file_never_partially_dispatched(self):
+        ops=FakeOps({("甲剧",2020,"tv"):hit(1,"甲剧",2020,"tv")})
+        result=await self.resolve("合集",["甲剧 (2020)/Season 1/E01.mkv","Unknown.S01E01.mkv"],ops=ops)
+        self.assertEqual(result["status"],"ambiguous")
+        self.assertNotIn("works",result)
 
     async def test_same_series_many_episodes_cached(self):
         ops=FakeOps({("Mousetrap",2026,"tv"):hit()})
@@ -215,15 +320,30 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(ops.calls),2)
 
     async def test_budget_exhaustion_fails_closed(self):
-        names=[f"UnknownTitle{i}.2020.1080p.mkv" for i in range(30)]
+        names=[f"UnknownTitle{i}.2020.1080p.mkv" for i in range(250)]
         result=await self.resolve("合集",names)
         self.assertEqual(result["status"],"ambiguous")
         self.assertIn("线索过多",result["message"])
 
-    async def test_conflicting_tmdb_markers_fail_closed(self):
-        result=await self.resolve("分享",["A {tmdbid-10}/A.2020.mkv","B {tmdbid-11}/B.2020.mkv"])
-        self.assertEqual(result["status"],"ambiguous")
-        self.assertIn("标记互相冲突",result["message"])
+    async def test_tagged_multi_work_bundle_splits_by_work(self):
+        # 整包分享里每个作品目录自带不同 TMDB 标签：应自动按作品拆分，而不是整包拦下。
+        ops=FakeOps({("甲片",2020,"movie"):hit(101,"甲片",2020,"movie"),
+                     ("乙片",2021,"movie"):hit(202,"乙片",2021,"movie")})
+        result=await self.resolve(
+            "甲片 (2020) [tmdb=101]等2个文件(夹)",
+            ["甲片 (2020) [tmdb=101]/甲片.2020.mkv","乙片 (2021) [tmdb=202]/乙片.2021.mkv"],
+            body(kind="movie"),ops=ops)
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual(sorted(w["tmdb_id"] for w in result["works"]),[101,202])
+        got={w["tmdb_id"]:w["paths"] for w in result["works"]}
+        self.assertEqual(got[101],["甲片 (2020) [tmdb=101]/甲片.2020.mkv"])
+        self.assertEqual(got[202],["乙片 (2021) [tmdb=202]/乙片.2021.mkv"])
+
+    async def test_unresolvable_multi_marker_bundle_fails_closed(self):
+        # 多标签但每个都识别不出来：仍失败关闭，不瞎猜、不硬塞。
+        result=await self.resolve("分享",["甲片 {tmdbid-10}/甲片.2020.mkv","乙片 {tmdbid-11}/乙片.2021.mkv"])
+        self.assertIn(result["status"],("ambiguous","not_found"))
+        self.assertNotIn("标记互相冲突",result["message"])
 
     async def test_original_source_sent_as_subtitle(self):
         ops=FakeOps({("Mousetrap",2026,"tv"):hit()})
@@ -237,18 +357,13 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
             await self.resolve("分享",["Mousetrap.2026.S01E01.mkv"],
                                ops=FakeOps({("Mousetrap",2026,"tv"):blocked}))
 
-    async def test_explicit_id_for_unparsed_source_still_uses_host(self):
+    async def test_confirmed_id_can_resolve_unparsed_directory(self):
         ops=FakeOps({("鼠惑",2026,"tv"):hit()}, {"tmdb:tv:290193":{"title":"鼠惑","release_year":2026}})
         result=await self.resolve("未知分享描述",["完全未知资源名/Season 1/01.mkv"],
                                  body(tmdb_id=290193,kind="tv"),ops=ops)
         self.assertEqual(result["status"],"ready")
         self.assertTrue(all(name in ("discover.get-title-details","dl.resolve-target") for name,_ in ops.calls))
 
-    async def test_wrong_pin_with_conflicting_filename_stopped(self):
-        ops=FakeOps({("鼠惑",2026,"tv"):hit(), ("Other Show",2026,"tv"):hit(91,"Other Show")},
-                    {"tmdb:tv:290193":{"title":"鼠惑","release_year":2026}})
-        result=await self.resolve("鼠惑 {tmdbid-290193}",["Other.Show.2026.S01E01.mkv"],ops=ops)
-        self.assertEqual(result["status"],"ambiguous")
 
     async def test_host_network_failure_not_misreported_as_not_found(self):
         ops=FakeOps()
@@ -270,10 +385,10 @@ class ResolveTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
-    def setup_context(self):
+    def setup_context(self, answers=None, details=None):
         store = SimpleNamespace()
-        ops = FakeOps({("鼠惑",2026,"tv"):hit(), ("Mousetrap",2026,"tv"):hit()},
-                      {"tmdb:tv:290193":{"title":"鼠惑","release_year":2026}})
+        ops = FakeOps(answers or {("鼠惑",2026,"tv"):hit(), ("Mousetrap",2026,"tv"):hit()},
+                      details or {"tmdb:tv:290193":{"title":"鼠惑","release_year":2026}})
         ctx = SimpleNamespace(config=plugin.Settings(), logger=logging.getLogger("test"))
         def use(key):
             if key is plugin.PLUGIN_DATA:
@@ -309,6 +424,74 @@ class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["recognition"]),1)
         self.assertEqual(target.call_args.kwargs["resolved"]["tmdb_id"],290193)
         self.assertEqual([x[0] for x in ops.calls],["dl.resolve-target"])
+
+    async def test_multi_movie_share_returns_split_preview(self):
+        ctx, ops = self.setup_context({
+            ("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
+            ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie"),
+        })
+        videos=[plugin.api.ShareFile(share_id="1",name="The.Matrix.1999.1080p.mkv",is_dir=False,
+                                     size=1000,rel_path="The.Matrix.1999.1080p.mkv"),
+                plugin.api.ShareFile(share_id="2",name="Inception.2010.1080p.mkv",is_dir=False,
+                                     size=2000,rel_path="Inception.2010.1080p.mkv")]
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.api,"Pan",return_value=self.pan("合集",videos)):
+            result=await plugin.build_plan(ctx,plugin.PlanBody(link="https://115.com/s/abcdef?password=test"))
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual([plan["tmdb_id"] for plan in result["plans"]],[603,27205])
+        self.assertEqual([plan["file_count"] for plan in result["plans"]],[1,1])
+        self.assertEqual(result["plans"][0]["paths"],["The.Matrix.1999.1080p.mkv"])
+
+    async def test_oversized_bundle_splits_instead_of_rejecting(self):
+        # 整包视频总数超过单次上限，但每部作品在限内：应先识别拆分，不能整包打回。
+        ctx, ops = self.setup_context({
+            ("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
+            ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie"),
+        })
+        videos=[plugin.api.ShareFile(share_id="1",name="The.Matrix.1999.1080p.mkv",is_dir=False,size=1000,rel_path="The.Matrix.1999.1080p.mkv"),
+                plugin.api.ShareFile(share_id="2",name="Inception.2010.1080p.mkv",is_dir=False,size=2000,rel_path="Inception.2010.1080p.mkv")]
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.api,"Pan",return_value=self.pan("合集",videos)):
+            result=await plugin.build_plan(ctx,plugin.PlanBody(link="https://115.com/s/abcdef?password=test"))
+        self.assertEqual(result["status"],"mixed")
+        self.assertEqual(sorted(plan["tmdb_id"] for plan in result["plans"]),[603,27205])
+
+    async def test_single_work_over_old_400_limit_is_allowed(self):
+        # 旧版自设 400 文件限制不再阻止真实剧集或合集。
+        ctx,ops=self.setup_context()
+        paths=[f"Show.S01E{i:04d}.mkv" for i in range(1,501)]
+        e=r.collect_evidence('影剧资源',paths,plugin.PlanBody(link='fake'))
+        with patch.object(plugin,'_core_parser',SimpleNamespace(ensure=AsyncMock())),patch.object(plugin.recognition,'recognize',AsyncMock(return_value=hit())) as call:
+            out=await plugin._recognize_input(ctx,ops,'影剧资源',paths,plugin.PlanBody(link='fake'))
+        self.assertEqual(len(e['groups']),500)
+        self.assertEqual(call.await_args.args[1]['groups'],e['groups'])
+        with patch.object(plugin,'_core_parser',SimpleNamespace(ensure=AsyncMock())),patch.object(plugin.recognition,'recognize',AsyncMock(return_value=hit())),patch.object(plugin,'_target',AsyncMock(return_value=self.target())):
+            result=await plugin.plan_tree(ctx,ops,plugin.PlanBody(link='fake'),{'title':'影剧资源'},[plugin.api.ShareFile(str(i),path,False,1000,rel_path=path) for i,path in enumerate(paths)],'','')
+        self.assertEqual(result['status'],'ready')
+        self.assertEqual(len(result['items']),500)
+        self.assertEqual(plugin.RecognizeBody(paths=paths).paths,paths)
+
+
+    async def test_path_filter_builds_single_work_plan(self):
+        ctx, ops = self.setup_context({
+            ("The Matrix",1999,"movie"):hit(603,"黑客帝国",1999,"movie"),
+            ("Inception",2010,"movie"):hit(27205,"盗梦空间",2010,"movie"),
+        })
+        videos=[plugin.api.ShareFile(share_id="1",name="The.Matrix.1999.1080p.mkv",is_dir=False,
+                                     size=1000,rel_path="The.Matrix.1999.1080p.mkv"),
+                plugin.api.ShareFile(share_id="2",name="Inception.2010.1080p.mkv",is_dir=False,
+                                     size=2000,rel_path="Inception.2010.1080p.mkv")]
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.api,"Pan",return_value=self.pan("合集",videos)), \
+             patch.object(plugin,"_target",new=AsyncMock(return_value={**hit(603,"黑客帝国",1999,"movie"),
+                 "media_item_id":None,"templates":plugin.naming.Templates(),"cloud_account_id":1,
+                 "cloud_root_id":"456","cloud_root_path":"电影","entry_dir_name":"黑客帝国 (1999)","existing":[]})):
+            result=await plugin.build_plan(ctx,plugin.PlanBody(
+                link="https://115.com/s/abcdef?password=test",path_filter=["The.Matrix.1999.1080p.mkv"]))
+        self.assertEqual(result["status"],"ready")
+        self.assertEqual(result["tmdb_id"],603)
+        self.assertEqual(result["items"][0]["share_path"],"The.Matrix.1999.1080p.mkv")
+        self.assertEqual(len(result["items"]),1)
 
     async def test_empty_candidates_returns_not_found_and_zero_transfer(self):
         ctx, ops = self.setup_context()
@@ -349,15 +532,37 @@ class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["items"][0]["source"],"ed2k")
         self.assertEqual([name for name,_ in ops.calls],["dl.resolve-target"])
 
-    async def test_bare_magnet_needs_user_identity_not_hallucination(self):
+    async def test_bare_magnet_defers_to_real_filename_not_hallucination(self):
         ctx, ops = self.setup_context()
         pan=SimpleNamespace(open_login=AsyncMock(return_value={"authorized":True}))
         offline=[plugin.api.OfflineItem(url="magnet:?xt=urn:btih:"+"a"*40,info_hash="a"*40,kind="magnet")]
-        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())):
+        staging={"library_id":9,"library_name":"电影","cloud_account_id":1,"cloud_root_id":"root","cloud_root_path":"电影"}
+        with patch.object(plugin,"_core_parser",SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin.probe,"choose_staging",AsyncMock(return_value=staging)):
             result=await plugin._offline_plan(ctx,pan,ops,offline,plugin.PlanBody(link=offline[0].url))
-        self.assertEqual(result["status"],"not_found")
+        self.assertEqual(result["status"],"deferred")
+        self.assertEqual(result["cloud_root_id"],"root")
+        self.assertEqual(result["probe_items"][0]["name"],"")
         self.assertEqual(result["receive_ids"],[])
         self.assertEqual(ops.calls,[])
+
+    async def test_deferred_probe_keeps_host_verified_identity(self):
+        ctx, ops = self.setup_context()
+        pan = SimpleNamespace(open_login=AsyncMock(return_value={"authorized": True}))
+        offline = [plugin.api.OfflineItem(
+            url="magnet:?xt=urn:btih:" + "a" * 40,
+            name="Mousetrap.2026.S01E01.2160p.mkv", size=1000,
+            info_hash="a" * 40, kind="magnet")]
+        request = plugin.PlanBody(link=offline[0].url, tmdb_id=290193, kind="tv")
+        request._deferred_recognition = True
+        request._probe_resolved = hit()
+        with patch.object(plugin, "_core_parser", SimpleNamespace(ensure=AsyncMock())), \
+             patch.object(plugin, "_target", new=AsyncMock(return_value=self.target())) as target:
+            result = await plugin._offline_plan(ctx, pan, ops, offline, request)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["tmdb_id"], 290193)
+        self.assertEqual(target.call_args.kwargs["resolved"]["status"], "ready")
+        self.assertEqual(target.call_args.kwargs["resolved"]["tmdb_id"], 290193)
 
     async def test_recognize_path_cannot_be_absolute_read_target(self):
         ctx, ops = self.setup_context()
@@ -367,26 +572,41 @@ class BuildPlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(name=="dl.resolve-target" for name,_ in ops.calls))
 
 
+class OfflineCheckpointCompatibilityTests(unittest.TestCase):
+    def test_probe_file_identity_is_not_passed_to_offline_item(self):
+        saved = {"url": "magnet:?xt=urn:btih:" + "a" * 40,
+                 "name": "Mousetrap.2026.S01E01.2160p.mkv", "size": 1000,
+                 "info_hash": "a" * 40, "kind": "magnet",
+                 "remote_id": "video", "source_name": "Mousetrap.2026.S01E01.2160p.mkv"}
+        restored = plugin._offline_from_checkpoint(saved)
+        self.assertEqual(restored, plugin.api.OfflineItem(
+            url=saved["url"], name=saved["name"], size=1000,
+            info_hash="a" * 40, kind="magnet"))
+        self.assertFalse(hasattr(restored, "remote_id"))
+
+
 class ParserPermissionsTests(unittest.IsolatedAsyncioTestCase):
-    @unittest.skipUnless(os.path.isdir(r.MODEL_DIRECTORY), "没有宿主 NER 模型目录（运行环境未带模型），跳过真实模型加载")
     async def test_model_is_read_only_via_granted_file_interface(self):
+        # 用假的授权文件接口与假解析结果，不依赖本机是否装了模型文件（CI 里没有）。
         class Files:
             def __init__(self): self.calls=[]
             async def open(self,path,mode):
                 self.calls.append((path,mode))
-                return open(path,mode)
+                return io.BytesIO(b"model-bytes")
         files=Files()
         parser=r.CoreParser(files,logging.getLogger("test"))
         before=os.environ.get("MEDIACLAW_NER_DIR")
         try:
-            await parser.ensure()
-            await parser.ensure()
+            with patch.object(r,"parsed",return_value={"titles_en":["Mousetrap"],"year":2026}):
+                await parser.ensure()
+                await parser.ensure()
             self.assertEqual(len(files.calls),3)
             self.assertTrue(all(mode=="rb" for _,mode in files.calls))
             self.assertTrue(parser.ready)
         finally:
             parser.close()
-            if before: os.environ["MEDIACLAW_NER_DIR"]=before
+            if before is None: os.environ.pop("MEDIACLAW_NER_DIR",None)
+            else: os.environ["MEDIACLAW_NER_DIR"]=before
 
     async def test_ungranted_model_path_fails_closed(self):
         files=SimpleNamespace(open=AsyncMock(side_effect=PermissionError("未授权")))

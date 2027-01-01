@@ -109,12 +109,18 @@ class Ops:
             self.scanned=True
             return {"id":"job_scan","status":"failed" if self.failed else "succeeded",
                     "error":{"message":"模拟扫描失败"} if self.failed else None}
+        if name=="library.list":
+            return [{"id":12,"cloud_folders":[{"account_id":1,"backend":"115","remote_dir_id":"root","display_path":"网盘/日韩剧"}]}]
         if name=="library.items.delete-file":
+            row=next((r for r in self.old if r["file_id"]==args["file_id"]),None)
+            if args.get("dry_run"):
+                return {"dry_run":True,"rows_deleted":1,"errors":[],
+                        "removed_paths":[row["remote_path"]] if row else [],"freed_bytes":0}
             self.deleted.append(args["file_id"])
             self.old=[r for r in self.old if r["file_id"]!=args["file_id"]]
             for key,entries in self.pan.files.items():
                 self.pan.files[key]=[e for e in entries if e.remote_id!=str(args["file_id"])]
-            return {}
+            return {"rows_deleted":1,"errors":[]}
         raise AssertionError(name)
     async def inventory(self,ops,lib,tmdb,kind):
         rows=copy.deepcopy(self.old)
@@ -208,13 +214,14 @@ class Pure(unittest.TestCase):
 
 
 class Pipeline(unittest.IsolatedAsyncioTestCase):
-    def setup_flow(self,pl=None,pan=None,ops=None,store=None,context=None):
+    def setup_flow(self,pl=None,pan=None,ops=None,store=None,context=None,config=None):
         pl=pl or plan();pan=pan or Pan();ops=ops or Ops();store=store or Store();context=context or Context()
         ops.pan=pan
         if not pan.sources:
             pan.sources=[api.Entry(str(i+1),item["share_path"],False,item["size"],item["sha1"])
                          for i,item in enumerate(pl["items"])]
-        ctx=SimpleNamespace(logger=logging.getLogger("test"))
+        ctx=SimpleNamespace(logger=logging.getLogger("test"),
+                            config=config or SimpleNamespace(auto_cleanup_old=False,dry_run=False))
         return f.Flow(ctx,pan,ops,store,context,pl,existing=ops.inventory,wait_seconds=0,scan_seconds=1),pan,ops,store,context
 
     async def test_complete_chain_always_scans_and_verifies(self):
@@ -333,6 +340,35 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pan.deletes,[])
         self.assertEqual(pan.files["staging"][0].name,"unknown.srt")
 
+    async def test_small_ad_leftovers_cleaned_after_video_moved(self):
+        # 种子自带的广告小文件（几百 KB）不应该让整个批次永远停在“暂存非空”。
+        pipeline,pan,ops,store,context=self.setup_flow()
+        pan.sources.append(api.Entry("88","【广告】.MP4",False,296080))
+        pan.sources.append(api.Entry("89","【广告】.MKV",False,636976))
+        pan.sources.append(api.Entry("90","【广告】.DOC",False,296080))
+        result=await pipeline.run()
+        self.assertTrue(result["inventory_verified"])
+        self.assertIn("staging",pan.deletes)
+        self.assertEqual(result["staging_cleanup"]["status"],"absent")
+        self.assertEqual(sorted(result["staging_cleanup"]["discarded_files"]),
+                         ["【广告】.DOC","【广告】.MKV","【广告】.MP4"])
+
+    async def test_real_video_leftover_blocks_cleanup(self):
+        # 体积正常的视频还在暂存里，绝不能连目录一起删。
+        pipeline,pan,ops,store,context=self.setup_flow()
+        pan.sources.append(api.Entry("88","别的正片.2026.2160p.mkv",False,30*1024*1024*1024))
+        result=await pipeline.run()
+        self.assertEqual(pan.deletes,[])
+        self.assertEqual(result["staging_cleanup"]["status"],"retained")
+        self.assertIn("别的正片.2026.2160p.mkv",result["staging_cleanup"]["kept_files"])
+
+    async def test_disc_image_leftover_blocks_cleanup(self):
+        pipeline,pan,ops,store,context=self.setup_flow()
+        pan.sources.append(api.Entry("88","正片.iso",False,40*1024*1024*1024))
+        result=await pipeline.run()
+        self.assertEqual(pan.deletes,[])
+        self.assertEqual(result["staging_cleanup"]["status"],"retained")
+
     async def test_stock_improved_while_queued_skips_transfer(self):
         pipeline,pan,ops,store,context=self.setup_flow()
         ops.old=[{"file_id":9,"remote_path":"old","size":200,"season":1,"episode":1,"missing":False}]
@@ -423,6 +459,33 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["name_restore_pending"]),1)
         scans=[args for name,args in ops.calls if name=="library.scan.start"]
         self.assertEqual(scans,[{"library_id":12,"body":{"cloud_paths":["网盘/日韩剧/剧 (2026)"]}}])
+
+    async def test_auto_cleanup_deletes_verified_old_when_enabled(self):
+        old={"file_id":9,"name":"剧.2026.S01E01.mkv","size":80,"season":1,"episode":1,
+             "remote_path":"网盘/日韩剧/剧 (2026)/Season 01/剧.2026.S01E01.mkv","missing":False,
+             "cloud_only":True}
+        cfg=SimpleNamespace(auto_cleanup_old=True,dry_run=False)
+        pipeline,pan,ops,store,context=self.setup_flow(plan(old=[old]),config=cfg)
+        ops.old=[copy.deepcopy(old)];pan.files["target"]=[api.Entry("9",old["name"],False,80)]
+        result=await pipeline.run()
+        self.assertTrue(result["inventory_verified"])
+        self.assertEqual(ops.deleted,[9])
+        self.assertEqual(result["pending_delete"],[])
+        self.assertEqual(result["auto_cleanup"]["deleted"],[9])
+        self.assertNotIn(" - p115-",result["moved"][0]["name"])
+        self.assertIn("已自动清理 1 个旧文件",result["message"])
+
+    async def test_auto_cleanup_keeps_local_entity_for_native_delete(self):
+        old={"file_id":9,"name":"剧.2026.S01E01.mkv","size":80,"season":1,"episode":1,
+             "remote_path":"网盘/日韩剧/剧 (2026)/Season 01/剧.2026.S01E01.mkv","missing":False,
+             "cloud_only":False}
+        cfg=SimpleNamespace(auto_cleanup_old=True,dry_run=False)
+        pipeline,pan,ops,store,context=self.setup_flow(plan(old=[old]),config=cfg)
+        ops.old=[copy.deepcopy(old)];pan.files["target"]=[api.Entry("9",old["name"],False,80)]
+        result=await pipeline.run()
+        self.assertEqual(ops.deleted,[])
+        self.assertEqual(result["pending_delete"][0]["file_id"],9)
+        self.assertTrue(any("本地实体" in row["reason"] for row in result["auto_cleanup"]["retained"]))
 
     async def test_restore_names_conflict_never_overwrites(self):
         pipeline,pan,ops,store,context=self.setup_flow()
@@ -528,6 +591,52 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             await pipeline.run()
         self.assertEqual(pan.moves,0)
 
+    async def test_multi_file_torrent_folder_claimed(self):
+        # 磁力/种子含多个文件时，115 把整包落成一个目录，delete_file_id 是目录编号。
+        # 要能从该目录里认出正片（视频、体积最大），不能被广告文件卡住或误认。
+        pl=plan(source="magnet")
+        item=pl["items"][0]
+        pan=Pan()
+        pan.tasks=[{"info_hash":item["info_hash"],"status":2,"delete_file_id":"900","wp_path_id":"staging"}]
+        junk=[api.Entry("1002","【广告】.MP4",False,296080),api.Entry("1003","【广告】.MKV",False,636976),
+              api.Entry("1004","【广告】.DOC",False,296080)]
+        video=api.Entry("1001","V.2026.2160p.HQ.WEB-DL.H265.HDR.60fps.DTS5.1.2Audio-DreamHD.mkv",False,31_271_395_891)
+        for e in junk+[video]: e.parent_id="900"
+        pan.files["staging"]=[api.Entry("900","空枪.DreamHD",True,0)]
+        pan.files["900"]=junk+[video]
+        pan.sources=[]   # 已经下完，不会再有新文件落地
+        ops=Ops();ops.pan=pan
+        ctx=SimpleNamespace(logger=logging.getLogger("test"))
+        pipeline=f.Flow(ctx,pan,ops,Store(),Context(),pl,existing=ops.inventory,
+                        wait_seconds=0,scan_seconds=1,cloud_max_seconds=0)
+        result=await pipeline.run()
+        self.assertTrue(result["inventory_verified"])
+        self.assertEqual(len(result["moved"]),1)
+        self.assertEqual(result["moved"][0]["size"],31_271_395_891)
+        self.assertTrue(result["moved"][0]["name"].endswith(".mkv"))
+
+    async def test_offline_folder_from_other_batch_not_claimed(self):
+        pl=plan(source="magnet")
+        item=pl["items"][0]
+        pan=Pan()
+        pan.tasks=[{"info_hash":item["info_hash"],"status":2,"delete_file_id":"900","wp_path_id":"staging"}]
+        video=api.Entry("1001","故事.2026.2160p.mkv",False,3000)
+        video.parent_id="900"
+        pan.files["staging"]=[api.Entry("900","别的批次",True,0)]
+        pan.files["900"]=[video]
+        pan.sources=[]
+        ops=Ops();ops.pan=pan
+        pipeline=f.Flow(SimpleNamespace(logger=logging.getLogger("test")),pan,ops,Store(),Context(),pl,
+                        existing=ops.inventory,wait_seconds=0,scan_seconds=1,cloud_max_seconds=0)
+        # dir1 在暂存目录下，可认领；换成不存在于本批暂存的编号则不能认领。
+        entry,task=f.offline_entry(item,{item["info_hash"]:pan.tasks[0]},
+                                    [video],[], "staging", {"900":"staging"})
+        self.assertEqual(entry.remote_id,"1001")
+        # 该目录不在本批暂存树下（属于别的批次）时不认领，避免把别人的文件搬进本库。
+        entry,task=f.offline_entry(item,{item["info_hash"]:pan.tasks[0]},
+                                    [video],[], "staging", {"900":"other-batch"})
+        self.assertIsNone(entry)
+
     async def test_offline_failure_reported_not_silently_waited(self):
         pipeline,pan,ops,pl=self.setup_offline()
         pan.tasks[0].update(status=-1,err_code=1)
@@ -556,9 +665,30 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pan.receives,0)
 
 
+class BulkPan:
+    def __init__(self):
+        self.tree=[api.ShareFile(share_id="dA",name="A",is_dir=True,rel_path="A"),
+                   api.ShareFile(share_id="fA1",name="A.mkv",is_dir=False,size=100,rel_path="A/A.mkv"),
+                   api.ShareFile(share_id="dB",name="B",is_dir=True,rel_path="B"),
+                   api.ShareFile(share_id="fB1",name="B.mkv",is_dir=False,size=100,rel_path="B/B.mkv")]
+        self.store={};self.receives=0;self.ensures=[]
+    async def ensure_dir(self,base,parts):
+        self.ensures.append((base,tuple(parts)))
+        return "staging" if parts and parts[0]==".p115-import" else "tgt"
+    async def share_tree(self,code,pwd,max_files=8000):return list(self.tree)
+    async def share_receive(self,code,pwd,ids,cid):
+        self.receives+=1
+        self.store["staging"]=[api.Entry("dA","A",True,0),api.Entry("dB","B",True,0)]
+        self.store["dA"]=[api.Entry("fA1","A.mkv",False,100)]
+        self.store["dB"]=[api.Entry("fB1","B.mkv",False,100)]
+        return {"state":True,"data":{"recv_file_count":len(ids),"recv_folder_count":0}}
+    async def list_dir(self,cid):return copy.deepcopy(self.store.get(cid,[]))
+
+
 class Requests(unittest.IsolatedAsyncioTestCase):
     def setup(self):
         store=Store();ctx=SimpleNamespace(config=SimpleNamespace(dry_run=False))
+        store.data[rq.stage.BINDING] = {"path":"暂存","ids":["tmp"],"account":3}
         jobs=SimpleNamespace(create=AsyncMock(return_value=JobRef("job1",rq.JOB,"queued",True)))
         ops=SimpleNamespace(call=AsyncMock(return_value={"id":"job1","status":"queued"}))
         return ctx,store,jobs,ops
@@ -616,6 +746,61 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.details["candidates"],[{"tmdb_id":2}])
         self.assertEqual(jobs.create.await_count,0)
 
+    async def test_mixed_request_creates_separate_child_requests(self):
+        ctx,store,jobs,ops=self.setup()
+        await store.set("input:r",{"link":"abc-1234","user":"admin"},secret=True)
+        mixed={"status":"mixed","kind":"movie","plans":[
+            {"tmdb_id":1,"kind":"movie","title":"A","year":2020,"paths":["A.mkv"],"file_count":1,"total_bytes":1},
+            {"tmdb_id":2,"kind":"movie","title":"B","year":2021,"paths":["B.mkv"],"file_count":1,"total_bytes":1}]}
+        async def build(ctx,body):
+            if body.path_filter:
+                return {"status":"ready","kind":body.kind,"tmdb_id":body.tmdb_id,"title":body.title,
+                        "year":body.year,"cloud_account_id":1,"library_id":12,
+                        "receive_ids":[],"items":[],"old_files":[]}
+            return mixed
+        jobs.create=AsyncMock(side_effect=[JobRef("child1",rq.JOB,"queued",True),
+                                           JobRef("child2",rq.JOB,"queued",True)])
+        ops.call=AsyncMock(return_value={"status":"succeeded"})
+        runner=rq.RequestRunner(ctx,store,jobs,ops,plan_body=p.PlanBody,
+            build_plan=build,execute=AsyncMock(),push=AsyncMock())
+        result=await runner.handle(Context(),{"request_ref":"r"})
+        self.assertEqual(result["status"],"dispatched")
+        self.assertEqual(len(result["requests"]),2)
+        self.assertEqual(jobs.create.await_count,2)
+        saved=await store.get("request-state:r")
+        self.assertEqual(len(saved["mixed_children"]),2)
+
+    async def test_bulk_bundle_receives_once_then_organizes_each(self):
+        ctx,store,jobs,ops=self.setup()
+        await store.set("input:r",{"link":"abc-1234","user":"admin"},secret=True)
+        pan=BulkPan()
+        mixed={"status":"mixed","kind":"movie","plans":[
+            {"tmdb_id":1,"kind":"movie","title":"A","year":2020,"paths":["A/A.mkv"],"file_count":1,"total_bytes":100},
+            {"tmdb_id":2,"kind":"movie","title":"B","year":2021,"paths":["B/B.mkv"],"file_count":1,"total_bytes":100}]}
+        async def build(ctx,body):
+            if not body.path_filter:return mixed
+            tid=body.tmdb_id
+            sp="A/A.mkv" if tid==1 else "B/B.mkv";sid="fA1" if tid==1 else "fB1"
+            return {"status":"ready","kind":"movie","tmdb_id":tid,"title":"A" if tid==1 else "B",
+                    "year":2020+(tid-1),"cloud_account_id":1,"library_id":12,"cloud_root_id":"root",
+                    "cloud_root_path":"网盘","entry_dir_name":"x","staging_dir_name":".p115-import/x",
+                    "receive_ids":[],"old_files":[],"skipped":[],
+                    "items":[{"share_id":sid,"share_path":sp,"size":100,"season":0,"episode":0,
+                              "file_name":"A.mkv","action":"replace","subs":[],"existing":[],"source":"share"}]}
+        jobs.create=AsyncMock(side_effect=[JobRef("c1","p115-import:transfer","queued",True),
+                                           JobRef("c2","p115-import:transfer","queued",True)])
+        ops.call=AsyncMock(return_value={"status":"succeeded"})
+        runner=rq.RequestRunner(ctx,store,jobs,ops,plan_body=p.PlanBody,build_plan=build,
+                                execute=AsyncMock(),push=AsyncMock(),pan=pan)
+        result=await runner.handle(Context(),{"request_ref":"r"})
+        self.assertEqual(result["status"],"dispatched")
+        self.assertEqual(pan.receives,1)  # 整包只转存一次
+        self.assertEqual(len(result["requests"]),2)  # 两部都整理
+        flows=[v for k,v in store.data.items() if k.startswith("flow:")]
+        self.assertEqual(len(flows),2)
+        remotes={v["remote_id"] for f in flows for v in f["items"].values()}
+        self.assertEqual(remotes,{"fA1","fB1"})
+
     async def test_parent_dispatch_does_not_block_worker_waiting_for_child(self):
         ctx,store,jobs,ops=self.setup()
         await store.set("input:r",{"link":"abc-1234"},secret=True)
@@ -663,6 +848,49 @@ class Requests(unittest.IsolatedAsyncioTestCase):
         runner=rq.RequestRunner(ctx,store,jobs,ops,plan_body=p.PlanBody,
             build_plan=AsyncMock(side_effect=HTTPException(502,detail="暂时异常")),execute=AsyncMock(),push=AsyncMock())
         with self.assertRaises(JobRetry):await runner.handle(Context(),{"request_ref":"r"})
+
+
+class BatchStagingCleanup(unittest.IsolatedAsyncioTestCase):
+    def create_pan(self):
+        pan=Pan()
+        pan.files["root"]=[api.Entry("holder",".p115-import",True),api.Entry("movie","电影",True)]
+        pan.files["holder"]=[api.Entry("batch1","batch-1",True),api.Entry("batch2","batch-2",True)]
+        return pan
+
+    async def test_finished_batch_removed_with_ad_leftovers(self):
+        pan=self.create_pan()
+        pan.files["batch1"]=[api.Entry("900","【广告】.MP4",False,296080)]
+        pan.files["batch2"]=[api.Entry("901","正片.2026.2160p.mkv",False,30*1024**3)]
+        result=await f.cleanup_staging_batches(pan,"root")
+        self.assertNotIn("batch1",pan.files)
+        self.assertIn("batch2",pan.files)
+        self.assertEqual(result["status"],"retained")
+        self.assertEqual(result["batches_cleared"],["batch-1"])
+        self.assertEqual(result["discarded_files"],["【广告】.MP4"])
+
+    async def test_batch_with_subtitle_is_never_touched(self):
+        # 字幕虽小但可能是有价值的文件，留着就必须整批不动。
+        pan=self.create_pan()
+        pan.files["batch1"]=[api.Entry("900","【广告】.MP4",False,296080),
+                             api.Entry("901","正片.srt",False,20000)]
+        pan.files["batch2"]=[]
+        result=await f.cleanup_staging_batches(pan,"root")
+        self.assertIn("batch1",pan.files)
+        self.assertNotIn("batch2",pan.files)
+        self.assertEqual(result["status"],"retained")
+        self.assertEqual([k["name"] for k in result["kept_batches"]],["batch-1"])
+
+    async def test_busy_batch_skipped_even_without_content(self):
+        # 云下载还在往这个暂存目录写，即使现在看着是空的也不能删。
+        pan=self.create_pan()
+        pan.files["batch1"]=[]
+        pan.files["batch2"]=[]
+        async def busy(cid):
+            return cid=="batch1"
+        result=await f.cleanup_staging_batches(pan,"root",busy=busy)
+        self.assertIn("batch1",pan.files)
+        self.assertNotIn("batch2",pan.files)
+        self.assertEqual(result["status"],"retained")
 
 
 class EmptyHolderCleanup(unittest.IsolatedAsyncioTestCase):
@@ -786,8 +1014,17 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
         old=(p._pan,p._core_parser,p._submit_lock)
         try:
             await p.apply.apply(context)
-            self.assertEqual({name for name,_ in captured["jobs"]},{"p115-import:transfer","p115-import:request","p115-import:cleanup-staging","p115-import:repair-names","p115-import:cleanup-old"})
+            scheduled=next(task for name,task in captured["jobs"] if name=="nightly")
+            self.assertEqual(scheduled.default_cron,"0 3 * * *")
+            await scheduled.handler()
+            self.assertEqual({name for name,_ in captured["jobs"] if name!="nightly"},{"p115-import:transfer","p115-import:request","p115-import:cleanup-staging","p115-import:repair-names","p115-import:cleanup-old"})
             endpoint=next(route.endpoint for route in captured["routes"] if route.path=="/apply")
+            with self.assertRaises(HTTPException) as missing:
+                await endpoint(p.ApplyBody(link="https://115.com/s/abc?password=1234",yes=True))
+            self.assertEqual(missing.exception.status_code,409)
+            jobs.create.assert_not_awaited()
+            self.assertTrue(any(route.path=="/staging" for route in captured["routes"]))
+            await store.set(p.stage.BINDING, {"path":"收件箱","ids":["abc"],"account":8}, secret=True)
             result=await endpoint(p.ApplyBody(link="https://115.com/s/abc?password=1234",yes=True))
             self.assertEqual(result["status"],"started")
             ops.call.assert_not_awaited()
@@ -797,10 +1034,22 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
             inputs=[v for k,v in store.data.items() if k.startswith("input:")]
             self.assertEqual(next(v for v in inputs if v["link"].endswith("/def"))["user"],"system-notify")
             self.assertEqual(next(v for v in inputs if "abc" in v["link"])["user"],"")
-            ingest=next(route.endpoint for route in captured["routes"] if route.path=="/ingest")
-            await ingest(p.IngestBody(link="https://115.com/s/ghi"))
-            inputs=[v for k,v in store.data.items() if k.startswith("input:")]
-            self.assertEqual(next(v for v in inputs if v["link"].endswith("/ghi"))["user"],"system-notify")
+            self.assertFalse(any(route.path in ("/ingest", "/wecom/ingest-url")
+                                 for route in captured["routes"]))
+            self.assertFalse(any("wecom" in (route.operation_id or "")
+                                 for route in captured["routes"]))
+            status_endpoint=next(route.endpoint for route in captured["routes"] if route.path=="/status")
+            fake_pan=SimpleNamespace(web_login=AsyncMock(return_value={"app":"harmony"}),
+                                     open_login=AsyncMock(return_value={"app_id":"123"}),
+                                     list_dir=AsyncMock(return_value=[api.Entry("abc","收件箱",True)]),
+                                     account_name=AsyncMock(return_value="测试账号"))
+            with patch.object(p,"get_pan",return_value=fake_pan):
+                status=await status_endpoint()
+            self.assertTrue(status["staging_ready"])
+            self.assertEqual(status["staging_path"],"收件箱")
+            self.assertEqual(status["notification_delivery"],"system")
+            self.assertTrue(status["web_logged_in"])
+            self.assertFalse(any(key.startswith("wecom") for key in status))
             await store.set("input:r-test", {"user":"system-notify"}, secret=True)
             await store.set("transfer:r-test", {"request_ref":"r-test", "kind":"tv", "tmdb_id":123}, secret=True)
             transfer = next(reg.handler for name,reg in captured["jobs"] if name == p.JOB_TRANSFER)

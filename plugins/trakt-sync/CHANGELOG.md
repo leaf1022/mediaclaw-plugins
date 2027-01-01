@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.1
+
+- Record finished rewatches again. MediaClaw sends a completion only when a title turns from unwatched to watched, so 0.6.0 never added a rewatch to Trakt, including the first MediaClaw viewing of a title that automatic import had already marked watched. The plugin now confirms a rewatch in MediaClaw's own viewing catalog, under the member's completion rule, and adds it once. Unfinished rewatches still add nothing.
+- Check the catalog later when it is unavailable or a rewatch ends without a stop event.
+- Document every sync rule, its deduplication key and its tests in `docs/sync-rules.zh-CN.md`.
+
+## 0.6.0
+
+- Mark a movie or episode watched on Trakt only when MediaClaw completes it under the member's own rule, such as a percentage or the end credits. Playback that stops short of that, including a stop above Trakt's 80% scrobble threshold, a late redelivered stop or a start inferred from progress, now saves progress only and never adds history.
+
+## 0.5.3
+
+- Share confirmed outgoing history IDs with foreground and background imports, retain unresolved acknowledgements across delayed reads, and respect Retry-After without resending a successful write. Preserve independent viewings when a lost response leaves the origin unproven.
+
+## 0.5.2
+
+- Prevent automatic import from re-adding MediaClaw playback sent through Trakt's explicit history endpoint. Resolve successful sends to their unique Trakt history IDs, including interrupted deliveries, while preserving independent rewatches and ambiguous matches.
+
+## 0.5.1
+
+- Show Trakt imports and manual history transfers in the activity feed, with direction and both watch and import timestamps. Recent inbound records have a separate retention budget.
+
+## 0.5.0
+
+- Add opt-in, per-member Trakt history import that runs on the MediaClaw server. Backfill existing history, check Trakt every five minutes and reconcile newly indexed movies and episodes after library events. Preserve Trakt's viewing dates and independently recorded rewatches.
+- Compare compact Trakt watch snapshots to find backdated changes and query affected entries. Reconcile visibility and inventory periodically, with a paginated fallback for initial setup, large changes or unavailable compact data.
+- Bind automatic writes to the chosen Trakt connection and MediaClaw member identity. Preserve newer local unwatch actions and use the host's dated, idempotent import with optimistic concurrency. Show import status and retry timing and provide an immediate check.
+
 ## 0.4.0 (2026-10-31)
 
 - Default foreground history creation to incremental sync, reusing the last successful scan cutoff per member, account binding and direction, including pre-upgrade batches. Add explicit full-scan buttons and show the selected range in history/details. Failed or cancelled tasks never advance the baseline.
